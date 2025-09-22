@@ -1,20 +1,43 @@
-#!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import { MyAppStackStack } from '../lib/my-app-stack-stack';
+import { AppStack } from '../lib/app-stack';
+import { NlbStack } from '../lib/nlb-stack';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 
 const app = new cdk.App();
-new MyAppStackStack(app, 'MyAppStackStack', {
-  /* If you don't specify 'env', this stack will be environment-agnostic.
-   * Account/Region-dependent features and context lookups will not work,
-   * but a single synthesized template can be deployed anywhere. */
+const envName = app.node.tryGetContext('env'); // pass --context env=D1dev
+const config = app.node.tryGetContext(envName);
 
-  /* Uncomment the next line to specialize this stack for the AWS Account
-   * and Region that are implied by the current CLI configuration. */
-  // env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION },
+if (!config) {
+  throw new Error(`No config found for environment: ${envName}`);
+}
 
-  /* Uncomment the next line if you know exactly what Account and Region you
-   * want to deploy the stack to. */
-  // env: { account: '123456789012', region: 'us-east-1' },
+// Reuse region from context
+const env = { account: process.env.CDK_DEFAULT_ACCOUNT, region: config.region };
 
-  /* For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html */
+// Import existing VPC + Subnets + SG + Role
+const vpc = ec2.Vpc.fromVpcAttributes(app, `${envName}Vpc`, {
+  vpcId: config.vpcId,
+  availabilityZones: ['af-south-1a', 'af-south-1b'], // must match subnets
+  privateSubnetIds: config.subnetIds, // or publicSubnetIds if needed
+});
+
+const sg = ec2.SecurityGroup.fromSecurityGroupId(app, `${envName}Sg`, config.securityGroupId);
+const role = iam.Role.fromRoleArn(app, `${envName}Role`, config.roleArn);
+
+// Deploy stacks
+new AppStack(app, `${envName}-AppStack`, {
+  env,
+  vpc,
+  subnets: { subnets: config.subnetIds.map((id: string) =>
+    ec2.Subnet.fromSubnetId(app, `${envName}Subnet${id}`, id)) },
+  securityGroup: sg,
+  instanceRole: role,
+});
+
+new NlbStack(app, `${envName}-NlbStack`, {
+  env,
+  vpc,
+  subnets: { subnets: config.subnetIds.map((id: string) =>
+    ec2.Subnet.fromSubnetId(app, `${envName}Subnet${id}`, id)) },
 });
